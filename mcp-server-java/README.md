@@ -1,6 +1,6 @@
 # HR MCP Server in Java (Spring AI)
 
-Code for the article [Model Context Protocol (MCP): Build an MCP Server in Java with Spring AI](https://javahandson.com/claude-mcp/) on javahandson.com.
+Code for the article [Model Context Protocol MCP in Java: Build a Claude MCP Server with Spring AI](https://javahandson.com/claude-mcp/) on javahandson.com.
 
 A small Spring Boot app that gives Claude (or any MCP host) access to HR data over the Model Context Protocol. A manager can ask *"How many earned leaves does EMP-1029 have left?"* and Claude answers by calling the server's tools.
 
