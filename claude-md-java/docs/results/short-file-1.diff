@@ -1,0 +1,182 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 24ad54a..3f3bfd4 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,8 @@
+ 
+ ## Unreleased
+ 
++- GET /employees/search?name={text}
++
+ ## 1.0.0
+ 
+ - GET /employees/{id}
+diff --git a/src/main/java/com/javahandson/employees/EmployeeController.java b/src/main/java/com/javahandson/employees/EmployeeController.java
+index e9b632c..7ef380a 100644
+--- a/src/main/java/com/javahandson/employees/EmployeeController.java
++++ b/src/main/java/com/javahandson/employees/EmployeeController.java
+@@ -1,5 +1,7 @@
+ package com.javahandson.employees;
+ 
++import java.util.List;
++
+ import org.springframework.http.HttpStatus;
+ import org.springframework.web.bind.annotation.ExceptionHandler;
+ import org.springframework.web.bind.annotation.GetMapping;
+@@ -20,6 +22,11 @@ public class EmployeeController {
+         this.service = service;
+     }
+ 
++    @GetMapping("/search")
++    public List<EmployeeSummary> searchByName(@RequestParam String name) {
++        return service.searchByName(name).stream().map(EmployeeSummary::from).toList();
++    }
++
+     @GetMapping("/{id}")
+     public Employee findById(@PathVariable String id) {
+         return service.findById(id);
+diff --git a/src/main/java/com/javahandson/employees/EmployeeService.java b/src/main/java/com/javahandson/employees/EmployeeService.java
+index ca28d6c..312529c 100644
+--- a/src/main/java/com/javahandson/employees/EmployeeService.java
++++ b/src/main/java/com/javahandson/employees/EmployeeService.java
+@@ -4,6 +4,7 @@ import java.math.BigDecimal;
+ import java.math.RoundingMode;
+ import java.util.Comparator;
+ import java.util.List;
++import java.util.Locale;
+ 
+ import org.springframework.stereotype.Service;
+ 
+@@ -36,6 +37,19 @@ public class EmployeeService {
+         return repository.save(employee.withSalary(newSalary));
+     }
+ 
++    /** Active employees whose name contains the given text, ignoring case, sorted by name. */
++    public List<Employee> searchByName(String name) {
++        if (name.isBlank()) {
++            throw new IllegalArgumentException("Name must not be blank");
++        }
++        String text = name.strip().toLowerCase(Locale.ROOT);
++        return repository.findAll().stream()
++                .filter(Employee::active)
++                .filter(e -> e.name().toLowerCase(Locale.ROOT).contains(text))
++                .sorted(Comparator.comparing(Employee::name))
++                .toList();
++    }
++
+     /** Active employees of one department, sorted by name. */
+     public List<Employee> activeInDepartment(String department) {
+         return repository.findAll().stream()
+diff --git a/src/main/java/com/javahandson/employees/EmployeeSummary.java b/src/main/java/com/javahandson/employees/EmployeeSummary.java
+new file mode 100644
+index 0000000..56bd657
+--- /dev/null
++++ b/src/main/java/com/javahandson/employees/EmployeeSummary.java
+@@ -0,0 +1,9 @@
++package com.javahandson.employees;
++
++/** An employee without the salary, which is confidential. */
++public record EmployeeSummary(String id, String name, String department) {
++
++    static EmployeeSummary from(Employee employee) {
++        return new EmployeeSummary(employee.id(), employee.name(), employee.department());
++    }
++}
+diff --git a/src/test/java/com/javahandson/employees/EmployeeControllerTest.java b/src/test/java/com/javahandson/employees/EmployeeControllerTest.java
+index 4247728..07ab04e 100644
+--- a/src/test/java/com/javahandson/employees/EmployeeControllerTest.java
++++ b/src/test/java/com/javahandson/employees/EmployeeControllerTest.java
+@@ -2,11 +2,13 @@ package com.javahandson.employees;
+ 
+ import static org.mockito.BDDMockito.given;
+ import static org.mockito.Mockito.verifyNoInteractions;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+ 
+ import java.math.BigDecimal;
++import java.util.List;
+ 
+ import org.junit.jupiter.api.Test;
+ import org.springframework.beans.factory.annotation.Autowired;
+@@ -51,4 +53,35 @@ class EmployeeControllerTest {
+ 
+         verifyNoInteractions(service);
+     }
++
++    @Test
++    void searchByNameReturnsEmployeesWithoutSalary() throws Exception {
++        Employee asha = new Employee("E1", "Asha Rao", "Engineering", new BigDecimal("50000.00"), true);
++        given(service.searchByName("ash")).willReturn(List.of(asha));
++
++        mockMvc.perform(get("/employees/search").param("name", "ash"))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.length()").value(1))
++                .andExpect(jsonPath("$[0].id").value("E1"))
++                .andExpect(jsonPath("$[0].name").value("Asha Rao"))
++                .andExpect(jsonPath("$[0].department").value("Engineering"))
++                .andExpect(jsonPath("$[0].salary").doesNotExist());
++    }
++
++    @Test
++    void searchByNameReturns400ForBlankName() throws Exception {
++        given(service.searchByName(" ")).willThrow(new IllegalArgumentException("Name must not be blank"));
++
++        mockMvc.perform(get("/employees/search").param("name", " "))
++                .andExpect(status().isBadRequest())
++                .andExpect(jsonPath("$.message").value("Name must not be blank"));
++    }
++
++    @Test
++    void searchByNameReturns400WhenNameIsMissing() throws Exception {
++        mockMvc.perform(get("/employees/search"))
++                .andExpect(status().isBadRequest());
++
++        verifyNoInteractions(service);
++    }
+ }
+diff --git a/src/test/java/com/javahandson/employees/EmployeeServiceTest.java b/src/test/java/com/javahandson/employees/EmployeeServiceTest.java
+index 5ff2a4f..02835b8 100644
+--- a/src/test/java/com/javahandson/employees/EmployeeServiceTest.java
++++ b/src/test/java/com/javahandson/employees/EmployeeServiceTest.java
+@@ -168,6 +168,39 @@ class EmployeeServiceTest {
+         verify(repository, never()).save(any());
+     }
+ 
++    // ---------- searchByName ----------
++
++    @Test
++    @DisplayName("searchByName matches part of the name ignoring case, active only, sorted by name")
++    void searchByName_whenMixedEmployees_shouldReturnActiveMatchesSortedByName() {
++        Employee vikram = active("EMP-1", "Vikram Shah", "Engineering", "70000.00");
++        Employee asha = active("EMP-2", "Asha Rao", "Engineering", "65000.00");
++        Employee retired = inactive("EMP-3", "Bela Shah", "Engineering", "60000.00");
++        Employee neha = active("EMP-4", "Neha Joshi", "Finance", "45000.00");
++        when(repository.findAll()).thenReturn(List.of(vikram, asha, retired, neha));
++
++        List<Employee> result = service.searchByName(" SHA ");
++
++        assertThat(result).containsExactly(asha, vikram);
++    }
++
++    @Test
++    @DisplayName("searchByName returns an empty list when no name matches")
++    void searchByName_whenNoMatch_shouldReturnEmptyList() {
++        when(repository.findAll()).thenReturn(List.of(active("EMP-1", "Asha Rao", "Engineering", "50000.00")));
++
++        assertThat(service.searchByName("xyz")).isEmpty();
++    }
++
++    @Test
++    @DisplayName("searchByName rejects a blank name")
++    void searchByName_whenNameBlank_shouldThrow() {
++        assertThatThrownBy(() -> service.searchByName("  "))
++                .isInstanceOf(IllegalArgumentException.class)
++                .hasMessage("Name must not be blank");
++        verify(repository, never()).findAll();
++    }
++
+     // ---------- activeInDepartment ----------
+ 
+     @Test
